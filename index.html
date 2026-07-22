@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Practice Log</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="練習トラッカー">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#15110D">
+<style>
+  html, body { margin: 0; padding: 0; background: #15110D; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+  @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap');
+</style>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useCallback, useMemo, useRef } = React;
+
+const STORAGE_KEY = "practice-tracker-data";
+
+const SEED_PIECES = [
+  { id: "p1", composer: "プロコフィエフ", title: "練習曲集 op.2-4" },
+  { id: "p2", composer: "バッハ", title: "平均律クラヴィーア 1番 プレリュード" },
+  { id: "p3", composer: "シューマン", title: "トロイメライ" },
+  { id: "p4", composer: "ショパン", title: "前奏曲集 op.28-1" },
+  { id: "p5", composer: "ショパン", title: "前奏曲集 op.28-3" },
+  { id: "p6", composer: "リスト", title: "超絶技巧練習曲 1番 プレリュード" },
+  { id: "p7", composer: "スクリャービン", title: "前奏曲集 op.11-1" },
+  { id: "p8", composer: "スクリャービン", title: "前奏曲集 op.11-3" },
+  { id: "p9", composer: "ラフマニノフ", title: "前奏曲集 op.32-1" },
+  { id: "p10", composer: "ラフマニノフ", title: "楽興の時 4番" },
+  { id: "p11", composer: "ラフマニノフ", title: "楽興の時 5番" },
+  { id: "p12", composer: "ラフマニノフ", title: "楽興の時 6番" },
+  { id: "p13", composer: "ラフマニノフ", title: "音の絵 op.33-6 変ホ長調" },
+  { id: "p14", composer: "シューマン=リスト", title: "献呈" },
+];
+
+function pad(n) { return String(n).padStart(2, "0"); }
+function toKey(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+function addDays(d, n) { const r = new Date(d); r.setDate(r.getDate() + n); return r; }
+function startOfWeek(d) { const r = new Date(d); const day = (r.getDay() + 6) % 7; return addDays(r, -day); }
+function jpDate(d) { return `${d.getMonth() + 1}/${d.getDate()}`; }
+function jpWeekday(d) { return ["日","月","火","水","木","金","土"][d.getDay()]; }
+function jpMonthYear(d) { return `${d.getFullYear()}年 ${d.getMonth() + 1}月`; }
+
+function loadData() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return null;
+}
+function saveData(pieces, log) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ pieces, log }));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function PracticeTracker() {
+  const initial = loadData();
+  const [pieces, setPieces] = useState(initial?.pieces || SEED_PIECES);
+  const [log, setLog] = useState(initial?.log || {});
+  const [view, setView] = useState("today");
+  const [today] = useState(new Date());
+  const [weekAnchor, setWeekAnchor] = useState(startOfWeek(new Date()));
+  const [calMonth, setCalMonth] = useState(new Date());
+  const [selectedDay, setSelectedDay] = useState(null);
+  const [newPiece, setNewPiece] = useState({ composer: "", title: "" });
+  const [showAdd, setShowAdd] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+
+  const persist = useCallback((nextPieces, nextLog) => {
+    setSaveError(!saveData(nextPieces, nextLog));
+  }, []);
+
+  const toggle = (dateKey, pieceId) => {
+    setLog(prev => {
+      const day = { ...(prev[dateKey] || {}) };
+      if (day[pieceId]) delete day[pieceId]; else day[pieceId] = true;
+      const next = { ...prev, [dateKey]: day };
+      persist(pieces, next);
+      return next;
+    });
+  };
+
+  const addPiece = () => {
+    if (!newPiece.title.trim()) return;
+    const id = "p" + Date.now();
+    const next = [...pieces, { id, composer: newPiece.composer.trim(), title: newPiece.title.trim() }];
+    setPieces(next);
+    persist(next, log);
+    setNewPiece({ composer: "", title: "" });
+    setShowAdd(false);
+  };
+
+  const removePiece = (id) => {
+    const next = pieces.filter(p => p.id !== id);
+    setPieces(next);
+    persist(next, log);
+  };
+
+  const reorderPieces = (nextOrder) => {
+    setPieces(nextOrder);
+    persist(nextOrder, log);
+  };
+
+  const weekDays = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekAnchor, i)), [weekAnchor]);
+
+  const monthGrid = useMemo(() => {
+    const first = new Date(calMonth.getFullYear(), calMonth.getMonth(), 1);
+    const start = startOfWeek(first);
+    return Array.from({ length: 42 }, (_, i) => addDays(start, i));
+  }, [calMonth]);
+
+  const countForDay = (d) => {
+    const entry = log[toKey(d)];
+    return entry ? Object.keys(entry).length : 0;
+  };
+
+  const todayKey = toKey(today);
+
+  return (
+    <div style={{ background: BG, minHeight: "100vh", color: TEXT, fontFamily: SANS }}>
+      <div style={{ maxWidth: 720, margin: "0 auto", padding: "40px 20px 80px" }}>
+        <header style={{ marginBottom: 28 }}>
+          <div style={{ fontFamily: SERIF, fontSize: 13, letterSpacing: "0.2em", color: GOLD, textTransform: "uppercase", marginBottom: 6 }}>
+            Practice Log
+          </div>
+          <h1 style={{ fontFamily: SERIF, fontSize: 34, fontWeight: 600, margin: 0, lineHeight: 1.15 }}>
+            今日の練習を、静かに積み重ねる
+          </h1>
+        </header>
+
+        <StaffDivider />
+
+        <nav style={{ display: "flex", gap: 6, margin: "24px 0 28px" }}>
+          <TabButton active={view === "today"} onClick={() => setView("today")} icon="🎵" label="今日" />
+          <TabButton active={view === "week"} onClick={() => setView("week")} icon="📊" label="週間" />
+          <TabButton active={view === "calendar"} onClick={() => setView("calendar")} icon="📅" label="カレンダー" />
+        </nav>
+
+        {view === "today" && (
+          <TodayView
+            pieces={pieces}
+            log={log[todayKey] || {}}
+            dateLabel={`${jpMonthYear(today)} ${today.getDate()}日（${jpWeekday(today)}）`}
+            onToggle={(pid) => toggle(todayKey, pid)}
+            onRemove={removePiece}
+            onReorder={reorderPieces}
+            showAdd={showAdd}
+            setShowAdd={setShowAdd}
+            newPiece={newPiece}
+            setNewPiece={setNewPiece}
+            onAdd={addPiece}
+          />
+        )}
+
+        {view === "week" && (
+          <WeekView
+            pieces={pieces}
+            log={log}
+            weekDays={weekDays}
+            todayKey={todayKey}
+            onToggle={toggle}
+            onPrev={() => setWeekAnchor(addDays(weekAnchor, -7))}
+            onNext={() => setWeekAnchor(addDays(weekAnchor, 7))}
+            onThisWeek={() => setWeekAnchor(startOfWeek(new Date()))}
+          />
+        )}
+
+        {view === "calendar" && (
+          <CalendarView
+            monthGrid={monthGrid}
+            calMonth={calMonth}
+            setCalMonth={setCalMonth}
+            countForDay={countForDay}
+            todayKey={todayKey}
+            selectedDay={selectedDay}
+            setSelectedDay={setSelectedDay}
+            log={log}
+            pieces={pieces}
+            onToggle={toggle}
+          />
+        )}
+
+        {saveError && (
+          <div style={{ marginTop: 24, fontSize: 12, color: "#C97B63" }}>
+            保存に失敗しました。もう一度操作してみてください。
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- palette / type ---------- */
+const BG = "#15110D";
+const SURFACE = "#1E1811";
+const SURFACE_ALT = "#241C13";
+const GOLD = "#C9A15A";
+const BURGUNDY = "#8A3B3B";
+const TEXT = "#EDE4D3";
+const MUTED = "#8F8674";
+const LINE = "#332A1E";
+const SERIF = "'Fraunces', Georgia, serif";
+const SANS = "'Inter', -apple-system, sans-serif";
+
+function StaffDivider() {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 3, opacity: 0.5 }}>
+      {[0, 1, 2].map(i => <div key={i} style={{ height: 1, background: LINE }} />)}
+    </div>
+  );
+}
+
+function TabButton({ active, onClick, icon, label }) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        display: "flex", alignItems: "center", gap: 6,
+        padding: "8px 14px", borderRadius: 999,
+        border: `1px solid ${active ? GOLD : LINE}`,
+        background: active ? "rgba(201,161,90,0.12)" : "transparent",
+        color: active ? GOLD : MUTED,
+        fontFamily: SANS, fontSize: 13, fontWeight: 500, cursor: "pointer",
+      }}
+    >
+      <span style={{ fontSize: 13 }}>{icon}</span>{label}
+    </button>
+  );
+}
+
+function PieceRow({ piece, done, onToggle, onRemove, dragHandleProps, rowRef, dragging }) {
+  return (
+    <div
+      ref={rowRef}
+      style={{
+        display: "flex", alignItems: "center", gap: 14,
+        padding: "14px 16px", borderRadius: 10,
+        background: SURFACE, border: `1px solid ${dragging ? GOLD : LINE}`, marginBottom: 8,
+        opacity: dragging ? 0.85 : 1,
+        boxShadow: dragging ? "0 6px 16px rgba(0,0,0,0.35)" : "none",
+      }}
+    >
+      {dragHandleProps && (
+        <span
+          {...dragHandleProps}
+          style={{ color: MUTED, cursor: "grab", touchAction: "none", display: "flex", padding: 2, flexShrink: 0, fontSize: 15, letterSpacing: "-2px" }}
+        >
+          ⋮⋮
+        </span>
+      )}
+      <button
+        onClick={onToggle}
+        aria-label={done ? "完了を取り消す" : "完了にする"}
+        style={{
+          width: 26, height: 26, borderRadius: "50%", flexShrink: 0,
+          border: `1.5px solid ${done ? GOLD : MUTED}`,
+          background: done ? GOLD : "transparent",
+          display: "flex", alignItems: "center", justifyContent: "center",
+          cursor: "pointer", fontSize: 13, fontWeight: 700, color: BG,
+        }}
+      >
+        {done && "✓"}
+      </button>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 12, color: MUTED, marginBottom: 2 }}>{piece.composer}</div>
+        <div style={{
+          fontFamily: SERIF, fontSize: 16.5, color: done ? MUTED : TEXT,
+          textDecoration: done ? "line-through" : "none",
+        }}>
+          {piece.title}
+        </div>
+      </div>
+      {onRemove && (
+        <button
+          onClick={() => onRemove(piece.id)}
+          aria-label="削除"
+          style={{ background: "none", border: "none", color: MUTED, cursor: "pointer", padding: 4, fontSize: 16 }}
+        >
+          ×
+        </button>
+      )}
+    </div>
+  );
+}
+
+function TodayView({ pieces, log, dateLabel, onToggle, onRemove, onReorder, showAdd, setShowAdd, newPiece, setNewPiece, onAdd }) {
+  const doneCount = pieces.filter(p => log[p.id]).length;
+  const listRef = useRef(null);
+  const [order, setOrder] = useState(pieces.map(p => p.id));
+  const [dragId, setDragId] = useState(null);
+  const dragInfo = useRef({ startY: 0, startIndex: 0, itemHeight: 60 });
+
+  useEffect(() => {
+    if (!dragId) setOrder(pieces.map(p => p.id));
+  }, [pieces, dragId]);
+
+  const orderedPieces = order.map(id => pieces.find(p => p.id === id)).filter(Boolean);
+
+  const startDrag = (id) => (e) => {
+    e.preventDefault();
+    const index = order.indexOf(id);
+    const rowEl = listRef.current?.children[index];
+    dragInfo.current = {
+      startY: e.clientY,
+      startIndex: index,
+      itemHeight: rowEl ? rowEl.offsetHeight + 8 : 60,
+    };
+    setDragId(id);
+  };
+
+  useEffect(() => {
+    if (!dragId) return;
+    const move = (e) => {
+      const delta = e.clientY - dragInfo.current.startY;
+      const shift = Math.round(delta / dragInfo.current.itemHeight);
+      const newIndex = Math.min(order.length - 1, Math.max(0, dragInfo.current.startIndex + shift));
+      setOrder(prev => {
+        const curIndex = prev.indexOf(dragId);
+        if (curIndex === newIndex) return prev;
+        const next = [...prev];
+        next.splice(curIndex, 1);
+        next.splice(newIndex, 0, dragId);
+        return next;
+      });
+    };
+    const finish = () => {
+      setDragId(null);
+      setOrder(finalOrder => {
+        const finalPieces = finalOrder.map(id => pieces.find(p => p.id === id)).filter(Boolean);
+        onReorder(finalPieces);
+        return finalOrder;
+      });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+    };
+  }, [dragId, order.length, pieces, onReorder]);
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 16 }}>
+        <div style={{ fontSize: 13, color: MUTED }}>{dateLabel}</div>
+        <div style={{ fontSize: 13, color: GOLD }}>{doneCount} / {pieces.length} 曲</div>
+      </div>
+      <div ref={listRef}>
+        {orderedPieces.map(p => (
+          <PieceRow
+            key={p.id}
+            piece={p}
+            done={!!log[p.id]}
+            onToggle={() => onToggle(p.id)}
+            onRemove={onRemove}
+            dragging={dragId === p.id}
+            dragHandleProps={{ onPointerDown: startDrag(p.id) }}
+          />
+        ))}
+      </div>
+      {pieces.length === 0 && <EmptyNote text="まだ曲が登録されていません。追加してみましょう。" />}
+
+      {showAdd ? (
+        <div style={{ background: SURFACE_ALT, border: `1px solid ${LINE}`, borderRadius: 10, padding: 14, marginTop: 12 }}>
+          <input
+            value={newPiece.composer}
+            onChange={e => setNewPiece(v => ({ ...v, composer: e.target.value }))}
+            placeholder="作曲家（例：ラフマニノフ）"
+            style={inputStyle}
+          />
+          <input
+            value={newPiece.title}
+            onChange={e => setNewPiece(v => ({ ...v, title: e.target.value }))}
+            placeholder="曲名（例：楽興の時 6番）"
+            style={{ ...inputStyle, marginTop: 8 }}
+            onKeyDown={e => e.key === "Enter" && onAdd()}
+          />
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            <button onClick={onAdd} style={primaryBtn}>追加する</button>
+            <button onClick={() => setShowAdd(false)} style={ghostBtn}>キャンセル</button>
+          </div>
+        </div>
+      ) : (
+        <button onClick={() => setShowAdd(true)} style={{ ...ghostBtn, display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
+          + 曲を追加
+        </button>
+      )}
+    </div>
+  );
+}
+
+function WeekView({ pieces, log, weekDays, todayKey, onToggle, onPrev, onNext, onThisWeek }) {
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+        <button onClick={onPrev} style={iconBtn}>‹</button>
+        <button onClick={onThisWeek} style={{ ...ghostBtn, fontSize: 12 }}>
+          {jpMonthYear(weekDays[0])} {weekDays[0].getDate()}日〜{weekDays[6].getDate()}日
+        </button>
+        <button onClick={onNext} style={iconBtn}>›</button>
+      </div>
+
+      {pieces.length === 0 ? (
+        <EmptyNote text="登録された曲がありません。「今日」タブで追加してください。" />
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 560 }}>
+            <thead>
+              <tr>
+                <th style={{ ...thStyle, textAlign: "left", minWidth: 180 }}>曲</th>
+                {weekDays.map(d => {
+                  const key = toKey(d);
+                  const isToday = key === todayKey;
+                  return (
+                    <th key={key} style={{ ...thStyle, color: isToday ? GOLD : MUTED }}>
+                      <div style={{ fontSize: 11 }}>{jpWeekday(d)}</div>
+                      <div style={{ fontFamily: SERIF, fontSize: 14 }}>{jpDate(d)}</div>
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {pieces.map(p => (
+                <tr key={p.id}>
+                  <td style={{ ...tdStyle, textAlign: "left" }}>
+                    <div style={{ fontSize: 11, color: MUTED }}>{p.composer}</div>
+                    <div style={{ fontFamily: SERIF, fontSize: 14.5 }}>{p.title}</div>
+                  </td>
+                  {weekDays.map(d => {
+                    const key = toKey(d);
+                    const done = !!(log[key] && log[key][p.id]);
+                    return (
+                      <td key={key} style={tdStyle}>
+                        <button
+                          onClick={() => onToggle(key, p.id)}
+                          style={{
+                            width: 24, height: 24, borderRadius: "50%",
+                            border: `1.5px solid ${done ? GOLD : LINE}`,
+                            background: done ? GOLD : "transparent",
+                            display: "inline-flex", alignItems: "center", justifyContent: "center",
+                            cursor: "pointer", fontSize: 12, fontWeight: 700, color: BG,
+                          }}
+                        >
+                          {done && "✓"}
+                        </button>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CalendarView({ monthGrid, calMonth, setCalMonth, countForDay, todayKey, selectedDay, setSelectedDay, log, pieces, onToggle }) {
+  const currentMonth = calMonth.getMonth();
+  const selKey = selectedDay ? toKey(selectedDay) : null;
+  const dayLog = selKey ? (log[selKey] || {}) : {};
+
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+        <button onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1))} style={iconBtn}>‹</button>
+        <div style={{ fontFamily: SERIF, fontSize: 16 }}>{jpMonthYear(calMonth)}</div>
+        <button onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1))} style={iconBtn}>›</button>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 4, marginBottom: 6 }}>
+        {["月","火","水","木","金","土","日"].map(w => (
+          <div key={w} style={{ textAlign: "center", fontSize: 11, color: MUTED }}>{w}</div>
+        ))}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 4 }}>
+        {monthGrid.map((d, i) => {
+          const key = toKey(d);
+          const inMonth = d.getMonth() === currentMonth;
+          const count = countForDay(d);
+          const isToday = key === todayKey;
+          const isSelected = key === selKey;
+          return (
+            <button
+              key={i}
+              onClick={() => setSelectedDay(d)}
+              style={{
+                aspectRatio: "1", borderRadius: 8, cursor: "pointer",
+                border: `1px solid ${isSelected ? GOLD : isToday ? BURGUNDY : LINE}`,
+                background: isSelected ? "rgba(201,161,90,0.15)" : SURFACE,
+                color: inMonth ? TEXT : "#4A4234",
+                display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+                gap: 3, padding: 4,
+              }}
+            >
+              <span style={{ fontSize: 12 }}>{d.getDate()}</span>
+              {count > 0 && <span style={{ width: 5, height: 5, borderRadius: "50%", background: GOLD }} />}
+            </button>
+          );
+        })}
+      </div>
+
+      {selectedDay && (
+        <div style={{ marginTop: 20, background: SURFACE, border: `1px solid ${LINE}`, borderRadius: 10, padding: 16 }}>
+          <div style={{ fontSize: 13, color: MUTED, marginBottom: 10 }}>
+            {jpMonthYear(selectedDay)} {selectedDay.getDate()}日（{jpWeekday(selectedDay)}）の練習
+          </div>
+          {pieces.length === 0 ? (
+            <EmptyNote text="登録された曲がありません。" />
+          ) : (
+            pieces.map(p => (
+              <PieceRow
+                key={p.id}
+                piece={p}
+                done={!!dayLog[p.id]}
+                onToggle={() => onToggle(selKey, p.id)}
+              />
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EmptyNote({ text }) {
+  return <div style={{ fontSize: 13, color: MUTED, padding: "20px 0" }}>{text}</div>;
+}
+
+const inputStyle = {
+  width: "100%", boxSizing: "border-box", background: BG, border: `1px solid ${LINE}`,
+  borderRadius: 6, padding: "9px 12px", color: TEXT, fontFamily: SANS, fontSize: 13.5, outline: "none",
+};
+const primaryBtn = {
+  background: GOLD, color: BG, border: "none", borderRadius: 6, padding: "8px 16px",
+  fontFamily: SANS, fontSize: 13, fontWeight: 600, cursor: "pointer",
+};
+const ghostBtn = {
+  background: "none", color: MUTED, border: `1px solid ${LINE}`, borderRadius: 6, padding: "8px 16px",
+  fontFamily: SANS, fontSize: 13, cursor: "pointer",
+};
+const iconBtn = {
+  background: SURFACE, color: TEXT, border: `1px solid ${LINE}`, borderRadius: 8, padding: "6px 12px", cursor: "pointer",
+  display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16,
+};
+const thStyle = { padding: "8px 10px", textAlign: "center", fontWeight: 500, borderBottom: `1px solid ${LINE}` };
+const tdStyle = { padding: "10px", textAlign: "center", borderBottom: `1px solid ${LINE}` };
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<PracticeTracker />);
+</script>
+</body>
+</html>
